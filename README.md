@@ -24,6 +24,19 @@ The image is multi-arch (`linux/amd64`, `linux/arm64`) and is roughly 6 GB compr
 
 Give Docker at least 8 GB of memory — the container sets `-XX:MaxRAMPercentage=75.0`, so eXist's heap is derived from whatever Docker is allowed to use.
 
+### How the image is built
+
+[`docker/Dockerfile`](docker/Dockerfile) and the [`hsg-project Docker image`](.github/workflows/docker-image.yml) workflow build and publish `joewiz/hsg-project` daily, adapted from [Jinntec/hsg-project](https://github.com/Jinntec/hsg-project):
+
+- The data packages, frus-tei's full FRUS corpus among them, are installed once, natively on the arm64 runner, in a stage that is cached until a data package releases. A cold build takes about 3.5 to 5 hours; a build that only picks up a new hsg-jinks release takes minutes.
+- The amd64 and arm64 images copy the installed data onto each platform's eXist. eXist's data files don't depend on the CPU architecture, so nothing is installed under emulation.
+- Each platform's image is tested on its own runner before `latest` and `v2` are tagged.
+- The base image is `duncdrum/existdb:experimental`, current eXist develop. Set the `EXISTDB_VERSION` build argument to use another tag.
+
+The workflow needs two repository secrets, `DOCKER_USERNAME` and `DOCKER_PASSWORD`: a Docker Hub access token that can push `joewiz/hsg-project`.
+
+To build locally for your own platform: `docker build -t hsg-project docker`.
+
 ## Full development setup
 
 For Office of the Historian staff, see the [hsg-project wiki](https://github.com/HistoryAtState/hsg-project/wiki), especially [Setting up a history.state.gov development environment](https://github.com/HistoryAtState/hsg-project/wiki/setup) and [Using version control with history.state.gov publications and datasets](https://github.com/HistoryAtState/hsg-project/wiki/version-control).
