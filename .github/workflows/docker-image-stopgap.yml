@@ -1,0 +1,57 @@
+name: hsg-project Docker image (stopgap)
+
+# Started by hand. Copies the data an earlier joewiz/hsg-project image already
+# installed onto a newer eXist (docker/stopgap/Dockerfile), for both
+# platforms, and pushes it under its own tag. It takes minutes, not hours: a
+# way to get a current eXist into CI while a full build is pending or broken.
+# It never changes latest or v2.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to push, e.g. ci-2026-12-11"
+        required: true
+      base:
+        description: "eXist image to use"
+        default: "duncdrum/existdb:experimental"
+      data:
+        description: "Image whose installed data to copy"
+        default: "joewiz/hsg-project:latest"
+
+jobs:
+  stopgap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache || true
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Set up buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/stopgap
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BASE=${{ inputs.base }}
+            DATA=${{ inputs.data }}
+          tags: joewiz/hsg-project:${{ inputs.tag }}
+          push: true
+          provenance: false
+
+      - name: Inspect
+        run: docker buildx imagetools inspect joewiz/hsg-project:${{ inputs.tag }}

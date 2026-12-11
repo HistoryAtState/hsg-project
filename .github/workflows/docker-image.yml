@@ -1,0 +1,153 @@
+name: hsg-project Docker image
+
+# Builds joewiz/hsg-project (docker/Dockerfile) for linux/amd64 and
+# linux/arm64. Adapted from Jinntec/hsg-project's docker_dev.yml, whose amd64
+# job has not finished since 2026-11-24: it ran the multi-hour data install on
+# the amd64 runner, which ran out of time or lost the runner. Here the install
+# runs once, natively on the arm64 runner (see docker/Dockerfile), and each
+# platform's image only copies its result.
+#
+# Secrets: DOCKER_USERNAME and DOCKER_PASSWORD (a Docker Hub access token
+# that can push joewiz/hsg-project).
+
+on:
+  push:
+    branches: [master]
+    paths: [docker/**, .github/workflows/docker-image.yml]
+  pull_request:
+    paths: [docker/**, .github/workflows/docker-image.yml]
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+# A newer push or PR build cancels the one it supersedes; scheduled runs never
+# cancel anything.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+env:
+  IMAGE: joewiz/hsg-project
+  CACHE: joewiz/hsg-project:buildcache-ha
+  # Publish (push to Docker Hub and tag) only from master.
+  PUBLISH: ${{ github.ref == 'refs/heads/master' }}
+
+jobs:
+  build:
+    name: Build (amd64 and arm64, on arm64)
+    runs-on: ubuntu-24.04-arm
+    # A cold build installs the whole FRUS corpus: about 3.5 to 5 hours on
+    # this runner. GitHub stops a job at 6 hours.
+    timeout-minutes: 345
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache || true
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Login to Docker Hub
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Set up buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Image metadata
+        id: meta
+        run: echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      # On master the image is pushed untagged, by digest; `tag` tags it once
+      # both platforms have passed their tests. Pull requests build without
+      # pushing: a check that the Dockerfile still builds.
+      - name: Build image
+        id: build
+        uses: docker/build-push-action@v6
+        env:
+          BUILDKIT_PROGRESS: plain
+        with:
+          context: docker
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            CACHE_DATE=${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || 'static' }}
+          secrets: |
+            GIT_AUTH_TOKEN=${{ secrets.GITHUB_TOKEN }}
+          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=cacheonly' }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created }}
+          provenance: false
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: ${{ env.PUBLISH == 'true' && format('type=registry,ref={0},mode=max', env.CACHE) || '' }}
+
+      - name: Disk space after build
+        if: always()
+        run: df -h /
+
+  test:
+    name: Test (${{ matrix.arch }})
+    needs: build
+    if: github.ref == 'refs/heads/master'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install bats
+        run: sudo apt-get install -y bats
+
+      - name: Pull the pushed image
+        timeout-minutes: 15
+        run: docker pull --platform linux/${{ matrix.arch }} ${{ env.IMAGE }}@${{ needs.build.outputs.digest }}
+
+      - name: Start exist-ci
+        run: docker run -dit -p 8080:8080 --health-interval 4s --name exist-ci --rm ${{ env.IMAGE }}@${{ needs.build.outputs.digest }}
+
+      - name: Wait for boot to finish
+        timeout-minutes: 5
+        run: |
+          until docker logs exist-ci 2>&1 | grep -q "Server has started"; do sleep 2; done
+          sleep 12
+
+      - name: Run tests
+        run: bats --tap docker/test/*.bats
+
+      - name: eXist log on failure
+        if: failure()
+        run: docker logs exist-ci 2>&1 | tail -200
+
+  tag:
+    name: Tag latest and v2
+    needs: [build, test]
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Set up buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Tag the tested image
+        run: |
+          docker buildx imagetools create -t ${{ env.IMAGE }}:latest -t ${{ env.IMAGE }}:v2 \
+            ${{ env.IMAGE }}@${{ needs.build.outputs.digest }}
+          docker buildx imagetools inspect ${{ env.IMAGE }}:latest
