@@ -64,6 +64,21 @@ jobs:
         id: meta
         run: echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
+      # The data install, cached by itself first: a build that fails later
+      # exports no cache, and would otherwise lose hours of installing.
+      - name: Build the data stage
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v6
+        env:
+          BUILDKIT_PROGRESS: plain
+        with:
+          context: docker
+          target: data
+          outputs: type=cacheonly
+          provenance: false
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max
+
       # On master the image is pushed untagged, by digest; `tag` tags it once
       # both platforms have passed their tests. Pull requests build without
       # pushing: a check that the Dockerfile still builds.

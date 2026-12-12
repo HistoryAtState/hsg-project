@@ -1,10 +1,10 @@
 name: hsg-project Docker image (stopgap)
 
-# Started by hand. Copies the data an earlier joewiz/hsg-project image already
-# installed onto a newer eXist (docker/stopgap/Dockerfile), for both
-# platforms, and pushes it under its own tag. It takes minutes, not hours: a
-# way to get a current eXist into CI while a full build is pending or broken.
-# It never changes latest or v2.
+# Started by hand. Runs the data an earlier joewiz/hsg-project image already
+# installed on a newer eXist (docker/stopgap/Dockerfile), for both platforms,
+# and pushes it under its own tag. The data layers are reused, not copied, so
+# it takes minutes, not hours: a way to get a current eXist into CI while a
+# full build is pending or broken. It never changes latest or v2.
 
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ on:
         description: "eXist image to use"
         default: "duncdrum/existdb:experimental"
       data:
-        description: "Image whose installed data to copy"
+        description: "Image whose installed data to use"
         default: "joewiz/hsg-project:latest"
 
 jobs:

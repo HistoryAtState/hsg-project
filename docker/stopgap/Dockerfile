@@ -1,16 +1,26 @@
 # syntax=docker/dockerfile:1
-# Stopgap CI image: the eXist of BASE with the data that DATA (an earlier
-# joewiz/hsg-project build) already installed, copied over as is. Nothing is
-# reinstalled, so it builds in minutes on any platform. Both images use
-# Lucene 10.6.0, so the indexes open unchanged.
+# Stopgap CI image: the data that DATA (an earlier joewiz/hsg-project build)
+# already installed, run by the eXist of BASE. Nothing is reinstalled, and the
+# data is not copied either: the image is DATA's layers, unchanged, plus BASE's
+# eXist in small layers on top. A copy of the data (about 21 GB a platform) ran
+# a hosted runner out of disk.
+#
+# BASE's jars go into their own directory, and CLASSPATH points there, so none
+# of DATA's older jars are loaded (a layer cannot delete them). Both images run
+# the same JDK and the same launcher configuration, and use Lucene 10.6.0, so
+# the indexes open unchanged.
 ARG BASE=duncdrum/existdb:experimental
 ARG DATA=joewiz/hsg-project:latest
 
-FROM ${DATA} AS data
+FROM ${BASE} AS base
 
-FROM ${BASE}
-COPY --from=data /exist/autodeploy/ /exist/autodeploy/
-COPY --from=data --exclude=**/write.lock /exist/data /exist/data
+FROM ${DATA}
+COPY --link --from=base /exist/lib /exist/lib-current
+COPY --link --from=base /exist/etc /exist/etc
+COPY --link --from=base /exist/schema /exist/schema
+COPY --link --from=base /exist/onnx-models /exist/onnx-models
+COPY --link --from=base /exist/healthcheck /exist/healthcheck
+ENV CLASSPATH=/exist/lib-current/*
 
 LABEL org.opencontainers.image.title="hsg-project" \
       org.opencontainers.image.description="eXist-db pre-populated with the History at State (HSG) packages (CI stopgap: data carried onto a newer eXist)" \
