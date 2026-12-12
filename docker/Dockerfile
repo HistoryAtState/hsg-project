@@ -67,7 +67,11 @@ RUN [ "java", "org.exist.start.Main", "client", "--no-gui", "-l", "-u", "admin",
 
 # The app install: minutes, on top of the installed data.
 FROM data AS app
-RUN rm -f /exist/autodeploy/*.xar
+# Lucene's write.lock files stay behind from the data stage, and in this new
+# layer their timestamps differ from what Lucene recorded, so eXist refuses to
+# open its indexes ("Underlying file changed by an external force"). Without
+# the files, Lucene creates fresh ones.
+RUN rm -f /exist/autodeploy/*.xar && find /exist/data -name write.lock -delete
 COPY --from=app-xar /tmp/app/hsg-jinks.xar /exist/autodeploy/004-hsg-jinks.xar
 RUN [ "java", "org.exist.start.Main", "client", "--no-gui", "-l", "-u", "admin", "-P", "", "-x", "system:get-version()" ]
 
