@@ -29,6 +29,8 @@ concurrency:
 env:
   IMAGE: joewiz/hsg-project
   CACHE: joewiz/hsg-project:buildcache-ha
+  # The eXist image tag to build on; see "Resolve the eXist image".
+  EXISTDB_VERSION: experimental
   # Publish (push to Docker Hub and tag) only from master.
   PUBLISH: ${{ github.ref == 'refs/heads/master' }}
 
@@ -64,6 +66,17 @@ jobs:
         id: meta
         run: echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
+      # duncdrum/existdb:experimental is republished whenever eXist's develop
+      # changes, sometimes during this job. Both builds below use the digest
+      # it has now, so the image builds on the eXist the data stage installed
+      # with, and finds that stage in the cache instead of installing again.
+      - name: Resolve the eXist image
+        id: exist
+        run: |
+          digest=$(docker buildx imagetools inspect "duncdrum/existdb:${EXISTDB_VERSION}" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Using duncdrum/existdb:${EXISTDB_VERSION}@${digest}"
+          echo "version=${EXISTDB_VERSION}@${digest}" >> "$GITHUB_OUTPUT"
+
       # The data install, cached by itself first: a build that fails later
       # exports no cache, and would otherwise lose hours of installing.
       - name: Build the data stage
@@ -74,6 +87,8 @@ jobs:
         with:
           context: docker
           target: data
+          build-args: |
+            EXISTDB_VERSION=${{ steps.exist.outputs.version }}
           outputs: type=cacheonly
           provenance: false
           cache-from: type=registry,ref=${{ env.CACHE }}
@@ -91,6 +106,7 @@ jobs:
           context: docker
           platforms: linux/amd64,linux/arm64
           build-args: |
+            EXISTDB_VERSION=${{ steps.exist.outputs.version }}
             CACHE_DATE=${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || 'static' }}
           secrets: |
             GIT_AUTH_TOKEN=${{ secrets.GITHUB_TOKEN }}
